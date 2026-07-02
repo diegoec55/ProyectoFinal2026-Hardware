@@ -25,7 +25,7 @@ const char* serverName = "http://192.168.1.21:3000/api/data";
 
 MAX30105 particleSensor;
 
-const byte RATE_SIZE = 4;
+const byte RATE_SIZE = 2; //antes 4
 
 byte rates[RATE_SIZE];
 byte rateSpot = 0;
@@ -34,6 +34,7 @@ long lastBeat = 0;
 
 float beatsPerMinute;
 int beatAvg = 0;
+int bloodOxygen = 0;
 
 // ======================================================
 // SENSOR MPU6050
@@ -103,19 +104,20 @@ void leerMPU()
 
 bool detectarCaida()
 {
-    /*
-      Un cuerpo quieto suele medir ~1g
+    // Convertir lecturas del giroscopio a Grados por Segundo (°/s)
+    float gyroX = gx / 131.0;
+    float gyroY = gy / 131.0;
+    float gyroZ = gz / 131.0;
 
-      Si aparece un pico superior a 2.5g
-      consideramos una posible caída.
+    // Calcular la magnitud total del giro
+    float rotMagnitude = sqrt(
+        gyroX * gyroX +
+        gyroY * gyroY +
+        gyroZ * gyroZ
+    );
 
-      Averiguar para mas adelante implementar, SI ES POSIBLE(ver funcion matemat):
-      - caída libre
-      - impacto
-      - inmovilidad posterior
-    */
-
-    if (accMagnitude > 2.5)
+    // Si gira a más de 200 grados por segundo, se considera un volteo brusco
+    if (rotMagnitude > 200.0)
     {
         return true;
     }
@@ -153,10 +155,12 @@ void enviarDatos()
     StaticJsonDocument<256> doc;
 
     doc["user_id"] = 3;
-    doc["heart_rate"] = beatAvg;
+    // Antes: doc["heart_rate"] = beatAvg;
+    // Si beatAvg es 0, envía -1. Si no, envía el valor real.
+    doc["heart_rate"] = (beatAvg == 0) ? -1 : beatAvg;
 
-    // Todavía no están implementados
-    doc["blood_oxygen"] = nullptr;
+    // Antes: doc["blood_oxygen"] = nullptr;
+    doc["blood_oxygen"] = (bloodOxygen == 0) ? -1 : bloodOxygen;
     doc["temperature"] = nullptr;
 
     doc["fall_detected"] = fallDetected;
@@ -217,9 +221,7 @@ void setup()
     Serial.println();
     Serial.println("WiFi conectado");
 
-    Serial.println(
-        WiFi.localIP()
-    );
+    Serial.println(WiFi.localIP());
 
     // ==================================================
     // MAX30102
@@ -229,9 +231,7 @@ void setup()
         Wire,
         I2C_SPEED_STANDARD))
     {
-        Serial.println(
-            "MAX30102 no encontrado"
-        );
+        Serial.println("MAX30102 no encontrado");
 
         while (1);
     }
@@ -248,9 +248,7 @@ void setup()
     particleSensor.setPulseAmplitudeRed(0x2F);
     particleSensor.setPulseAmplitudeIR(0x2F);
 
-    Serial.println(
-        "MAX30102 listo"
-    );
+    Serial.println("MAX30102 listo");
 
     // ==================================================
     // MPU6050
@@ -303,43 +301,55 @@ void loop()
         leerMPU();
 
         fallDetected = detectarCaida();
+
+        // probar caida simulada al girar la protoboard!!!!
+        if (fallDetected) 
+        {
+            Serial.println("¡AVISO: Protoboard volteada!");
+        }
     }
 
     // ==================================================
-    // LEER MAX30102
+    // LEER MAX30102 (PULSO Y OXÍGENO)
     // ==================================================
 
     long irValue = particleSensor.getIR();
+    long redValue = particleSensor.getRed(); // canal de luz roja
 
     if (irValue > 30000)
     {
+        // --- Cálculo del Oxígeno en Sangre (SpO2) ---
+        // Se calcula basándose en el ratio AC/DC de ambas señales de luz.
+        if (redValue > 0 && irValue > 0) 
+        {
+            float ratio = (float)redValue / (float)irValue;
+            
+            // Fórmula matemática estándar empírica para el MAX30102
+            float spo2Est = 110.0 - (25.0 * ratio); 
+
+            // Validar que el porcentaje se mantenga en límites humanos reales
+            if (spo2Est > 30.0 && spo2Est <= 100.0) 
+            {
+                bloodOxygen = (int)spo2Est;
+            }
+        }
+
+        // --- Cálculo del Ritmo Cardíaco ---
         if (checkForBeat(irValue))
         {
-            long delta =
-                millis() - lastBeat;
-
+            long delta = millis() - lastBeat;
             lastBeat = millis();
 
-            beatsPerMinute =
-                60 / (delta / 1000.0);
+            beatsPerMinute = 60 / (delta / 1000.0);
 
-            if (
-                beatsPerMinute > 55 &&
-                beatsPerMinute < 180
-            )
+            if (beatsPerMinute > 55 && beatsPerMinute < 180)
             {
-                rates[rateSpot++] =
-                    (byte)beatsPerMinute;
-
+                rates[rateSpot++] = (byte)beatsPerMinute;
                 rateSpot %= RATE_SIZE;
 
                 beatAvg = 0;
 
-                for (
-                    byte x = 0;
-                    x < RATE_SIZE;
-                    x++
-                )
+                for (byte x = 0; x < RATE_SIZE; x++)
                 {
                     beatAvg += rates[x];
                 }
@@ -348,25 +358,55 @@ void loop()
 
                 Serial.print("BPM: ");
                 Serial.println(beatAvg);
+
+                if (bloodOxygen > 0)
+                {
+                    Serial.print(" | Oxigeno (SpO2): ");
+                    Serial.print(bloodOxygen);
+                    Serial.println("%");
+                }
+                else
+                {
+                    Serial.println(" | Oxigeno: Calculando...");
+                }
+
             }
         }
+
+        
+
     }
     else
     {
         beatAvg = 0;
+        bloodOxygen = 0;
     }
 
     // ==================================================
-    // ENVIAR DATOS CADA 5 SEGUNDOS
+    // ENVIAR DATOS A LA API (CADA 5 SEGUNDOS O POR VOLTEO INSTANTÁNEO)
     // ==================================================
 
-    if (ahora - ultimoEnvio >= INTERVALO_ENVIO)
+    // Condición 1: Pasaron 5 segundos Y hay un dedo puesto (beatAvg > 0)
+    // Condición 2: Ocurrió un volteo (fallDetected es true, sin importar el dedo)
+    if ((ahora - ultimoEnvio >= INTERVALO_ENVIO && beatAvg > 0) || fallDetected)
     {
-        ultimoEnvio = ahora;
-
-        if (beatAvg > 0)
+        // Si entramos aquí por un volteo, imprimimos un aviso rápido en consola
+        if (fallDetected) 
         {
-            enviarDatos();
+            Serial.println("¡Volteo detectado! Enviando alerta inmediata a la API...");
+        }
+
+        ultimoEnvio = ahora; // Reiniciamos el temporizador
+
+        enviarDatos(); // Envía el JSON con "fall_detected": true de inmediato
+
+        // Evito que se envíen ráfagas de datos seguidas si la placa se queda volteada.
+        // Si fue por volteo, forzamos una pequeña pausa de 2 segundos antes de volver a leer el MPU.
+        if (fallDetected)
+        {
+            fallDetected = false;
+            delay(2000); 
+            ultimaLecturaMPU = millis(); // Ajustamos el tiempo para evitar saltos en el loop
         }
     }
 }
