@@ -1,0 +1,49 @@
+void loop()
+{
+    long irValue = particleSensor.getIR();
+
+    Serial.print("IR: ");
+    Serial.println(irValue);
+
+    // SI HAY DEDO
+    if (irValue > 50000)
+    {
+        Serial.println("Dedo detectado");
+
+        int fakeBPM = random(70, 90);
+
+        Serial.print("BPM enviado: ");
+        Serial.println(fakeBPM);
+
+        if (WiFi.status() == WL_CONNECTED)
+        {
+            HTTPClient http;
+
+            http.begin(serverName);
+
+            http.addHeader("Content-Type", "application/json");
+
+            String jsonData = "{\"heartRate\": " + String(fakeBPM) + "}";
+
+            Serial.println("JSON:");
+            Serial.println(jsonData);
+
+            int httpResponseCode = http.POST(jsonData);
+
+            Serial.print("HTTP Response: ");
+            Serial.println(httpResponseCode);
+
+            String response = http.getString();
+
+            Serial.println(response);
+
+            http.end();
+        }
+    }
+    else
+    {
+        Serial.println("No dedo");
+    }
+
+    delay(5000);
+}
