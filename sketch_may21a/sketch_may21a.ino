@@ -58,6 +58,14 @@ float accMagnitude;
 bool fallDetected = false;
 
 // ======================================================
+// IDENTIFICADOR ÚNICO DEL ESP32
+// ======================================================
+
+// Se obtiene automáticamente del chip.
+// Cada ESP32 posee uno diferente de fábrica.
+char deviceSerial[17];
+
+// ======================================================
 // TEMPORIZADORES
 // ======================================================
 
@@ -154,7 +162,7 @@ void enviarDatos()
 
     StaticJsonDocument<256> doc;
 
-    doc["user_id"] = 3;
+    doc["device_serial"] = deviceSerial;
     // Antes: doc["heart_rate"] = beatAvg;
     // Si beatAvg es 0, envía -1. Si no, envía el valor real.
     doc["heart_rate"] = (beatAvg == 0) ? -1 : beatAvg;
@@ -222,6 +230,23 @@ void setup()
     Serial.println("WiFi conectado");
 
     Serial.println(WiFi.localIP());
+
+    // ==================================================
+    // NÚMERO DE SERIE DEL DISPOSITIVO
+    // ==================================================
+
+    // Obtener el identificador único del ESP32
+    uint64_t chipId = ESP.getEfuseMac();
+
+    sprintf(
+        deviceSerial,
+        "%04X%08X",
+        (uint16_t)(chipId >> 32),
+        (uint32_t)chipId
+    );
+
+    Serial.print("Serial del dispositivo: ");
+    Serial.println(deviceSerial);
 
     // ==================================================
     // MAX30102
