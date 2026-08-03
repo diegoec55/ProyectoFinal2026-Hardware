@@ -17,7 +17,7 @@ const char* ssid = "SY-FIBER-2.4";
 const char* password = "Cc04Jc14DcAr1985";
 
 // Endpoint API Node.js
-const char* serverName = "http://192.168.1.21:3000/api/data";
+const char* serverName = "http://192.168.1.21:3000/api/health/data";
 
 // ======================================================
 // SENSOR MAX30102
